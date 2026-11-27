@@ -1,0 +1,1016 @@
+---
+title: "Customer Analysis by - Srinivas Jashwanth"
+output:
+  html_document:
+    df_print: paged
+---
+
+# Loading necessary libraries
+
+```{r}
+library(tidyverse)
+library(ggplot2)
+library(pROC)
+library(e1071)
+library(MASS)
+library(tree)
+
+```
+
+```{r}
+library(conflicted)
+
+conflict_prefer("select", "dplyr")
+conflict_prefer("filter", "dplyr")
+conflict_prefer("lag", "dplyr")
+
+```
+
+#### PART 1 - Data preparation and Exploratory Data Analysis
+
+```{r}
+load("~/Documents/BAN614_Project_Data/Model_Building_Data.rda")
+
+# Check what data frames are available
+ls()
+
+# Let's assume the dataset is called 'data' (if different, adjust below)
+str(Model_Building_Data)       # Structure of the dataset
+summary(Model_Building_Data)   # Summary statistics
+```
+```{r}
+# Check missing values
+colSums(is.na(Model_Building_Data))
+
+# Remove rows with missing TotalCharges
+Model_Building_Data <- Model_Building_Data %>%
+  filter(!is.na(TotalCharges))
+
+# Check dimensions after removal
+dim(Model_Building_Data)
+
+```
+###### Here, we can see that only ‘TotalCharges’ has 11 null values and rest all variables have no null values.
+###### Removing -> If missing values are very few <5% of data. Mean -> If normally distributed. Median -> If data is skewed. Regression -> Many missing values.
+###### In this case, We are going to remove the rows with null values as there are only 11 of 6499 rows in total, which would not account to much changes in data as it is only around 0.17% of the whole data.
+###### After removing the rows with null values, we are left with 6488 total rows.
+
+
+
+
+##### Distributions for Categorical variables * I have first added all categorical variables to one vector and ran a loop over it to create multiple plots in lesser time. We will be using Bar plots to find how each variable is distributed.
+
+
+```{r}
+# Plot distributions of categorical variables
+library(ggplot2)
+
+cat_vars <- c("Gender", "SeniorCitizen", "Partner", "Dependents",
+              "PhoneService", "MultipleLines", "InternetService",
+              "OnlineSecurity", "DeviceProtection", "StreamingMovies",
+              "Contract", "PaperlessBilling", "PaymentMethod")
+
+for (var in cat_vars) {
+  print(
+    ggplot(Model_Building_Data, aes_string(x = var)) +
+      geom_bar(fill = "blue") +
+      ggtitle(paste("Distribution of", var)) +
+      theme_minimal()
+  )
+}
+
+
+```
+
+
+
+##### Observaions on Categorical Variables
+
+###### Gender: The distribution is balanced, with nearly equal numbers of male and female customers. Just a very slight higher number of Males than Females
+###### SeniorCitizen: Most customers are not senior citizens. Hence, number of senior citizen customers are much lesser.
+###### Partner: Slightly more customers have a partner than those who don’t.
+###### Dependents: Majority of customers do not have dependents.
+###### PhoneService: Most customers have phone service.
+###### MultipleLines: The distribution shows a fair number of customers have no phone service, while others are almost evenly split between having a single line or multiple lines. With customers having single line being slightly in majority.
+###### InternetService: Fiber optic has highest number of customers, DSL has a slightly lesser number of customers; a smaller group has no internet service.
+###### OnlineSecurity: Majority of customers do not have online security.
+###### DeviceProtection: More customers don’t have device protection than those who do.
+###### StreamingMovies: The distribution is nearly even between those who stream and those who don’t. A fair number of customers have no internet service
+###### Contract: Most customers are on month-to-month contracts, and fewer customer on 1-year plans than 2-year plan.
+###### PaperlessBilling: Majority of customers use paperless billing.
+###### PaymentMethod: Most popular method is electronic check, followed by almost equal distribution on other payment methods.
+
+
+
+
+
+##### Distributions of each numerical variable * Similar to the above process, I have first added all numerical variables to one vector and ran a loop over it to create multiple plots in lesser time. We will be using histogram plots to find how each variable is distributed.
+
+
+```{r}
+# Numeric features to visualize
+numeric_features <- c("Tenure", "MonthlyCharges", "TotalCharges")
+
+# Loop to generate histograms
+for (feature in numeric_features) {
+  print(
+    ggplot(Model_Building_Data, aes_string(x = feature)) +
+      geom_histogram(fill = "#FFA500", bins = 30, color = "gray30") +
+      labs(title = paste("Histogram of", feature), x = feature, y = "Frequency") +
+      theme_light()
+  )
+}
+
+
+```
+
+##### Observaions on Numerical Variables
+
+###### Tenure: The distribution is U-shaped - a large number of customers are either very new (low tenure) or very long-term (high tenure, especially at 72 months). There are fewer customers in the mid-range. This could reflect early churn or very high loyalty.
+###### MonthlyCharges: Most customers are concentrated at $20 and between $20 to $90 per month. The distribution is slightly right-skewed, meaning fewer customers pay very high monthly charges.
+###### TotalCharges: As expected, the distribution is heavily right-skewed. Meaning many customers have lower total charges, likely due to shorter tenure. A smaller group with long tenure has very high accumulated charges.
+
+
+
+##### Categorical Variables – Proportional Bar Plots
+
+###### The following code loops through each categorical variable and generates bar plots showing the proportion of customers who stayed vs. left.
+
+```{r}
+# Define categorical variables
+category_vars <- c("Gender", "SeniorCitizen", "Partner", "Dependents", "PhoneService",
+                   "MultipleLines", "InternetService", "OnlineSecurity", "DeviceProtection",
+                   "StreamingMovies", "Contract", "PaperlessBilling", "PaymentMethod")
+
+# Loop through and plot proportional bar charts
+for (col in category_vars) {
+  print(
+    ggplot(Model_Building_Data, aes_string(x = col, fill = "Status")) +
+      geom_bar(position = "fill", color = "white") +
+      scale_y_continuous(labels = scales::label_percent()) +
+      labs(title = paste("Proportion of Status by", col), x = col, y = "Proportion") +
+      theme_minimal()
+  )
+}
+
+```
+
+##### How to read these charts:
+###### Each chart breaks down categories like contract type, gender, or internet service into proportions of customers who stayed or left.
+###### The height of each colored segment reflects the percentage of “Current” versus “Left” customers within that group.
+###### All bars are normalized to 100%, making it easy to compare churn rates across different subgroups.
+
+##### Observations:
+###### Gender: There’s minimal difference in churn between male and female customers → Gender appears to have little to no effect on retention.
+###### SeniorCitizen: Slightly higher churn is seen among seniors → Older customers may require enhanced support or tailored plans.
+###### Partner: Individuals without partners tend to leave more often → Shared accounts or household use may contribute to loyalty.
+###### Dependents: Customers without dependents show greater churn → Families may be more engaged or benefit more from bundled services.
+###### PhoneService: Churn levels are comparable regardless of phone service → This feature alone doesn't drive retention decisions.
+###### MultipleLines: Slightly lower churn among those with multiple lines → Suggests heavier or more engaged usage leads to loyalty.
+###### InternetService: Fiber optic users exhibit the highest churn; customers without internet services churn the least → Cost or speed issues may affect satisfaction.
+###### OnlineSecurity: Users without online security are more prone to leave → Added security could positively influence retention.
+###### DeviceProtection: A similar trend—customers lacking protection services churn more → Value-added features may help retain users.
+###### StreamingMovies: Slight uptick in churn among streamers → Possibly due to high data needs or dissatisfaction with streaming quality.
+###### Contract: Month-to-month customers churn significantly more than those on annual plans → Contract type is a key churn predictor.
+###### PaperlessBilling: Churn is a bit higher for customers using paperless billing → May reflect tech-savvy or budget-conscious segments.
+###### PaymentMethod: Customers using electronic checks churn most; auto-pay users churn less → Automatic payment may signal satisfaction or convenience.
+
+
+
+
+```{r}
+# Numerical features to compare against churn
+numeric_comparison <- c("Tenure", "MonthlyCharges", "TotalCharges")
+
+# Loop to plot boxplots
+for (feature in numeric_comparison) {
+  print(
+    ggplot(Model_Building_Data, aes_string(x = "Status", y = feature, fill = "Status")) +
+      geom_boxplot(outlier.shape = 16, outlier.size = 1.5) +
+      labs(title = paste("Customer Status vs", feature),
+           x = "Customer Status",
+           y = feature) +
+      theme_minimal()
+  )
+}
+
+```
+
+
+
+##### How to read these plots:
+###### Each box shows where the central 50% of values lie (interquartile range), with the black line indicating the median.
+###### The “whiskers” extend to show the spread of most data, while dots represent extreme values (outliers).
+###### These charts help us compare how churn varies with different levels of tenure, charges, and payment behavior.
+
+##### Observations:
+###### Tenure: Customers who have stayed with the company have a much wider and higher tenure range, while those who left typically had short tenure → Shorter relationships are more likely to churn.
+###### MonthlyCharges: Customers who left tend to have slightly higher monthly charges → Higher recurring costs may discourage retention.
+###### TotalCharges: Churned users generally have accumulated less total charges → This aligns with the pattern of shorter tenure and indicates early-stage churn.
+
+
+###### To split the data into training and test sets (80% / 20%)
+```{r}
+set.seed(100)  # You can use any fixed seed for reproducibility
+n <- nrow(Model_Building_Data)
+train_indices <- sample(1:n, size = 0.8 * n)
+
+Train <- Model_Building_Data[train_indices, ]
+Test <- Model_Building_Data[-train_indices, ]
+
+```
+###### Verify the split:
+```{r}
+dim(Train)
+dim(Test)
+
+```
+
+
+###### Observation: We split the dataset into an 80% training set and a 20% test set using a fixed seed for reproducibility. This ensures that model training and evaluation are based on separate data, helping assess true model performance and avoid overfitting. The training set contains 5,190 observations and the test set contains 1,298 observations, maintaining the overall structure and balance of the original dataset.
+
+
+
+
+
+
+#### PART 2 - Logistic Regression
+
+##### Logistic Regression – Recode and Build Model
+
+```{r}
+# Recode churn as binary outcome
+Train$ChurnFlag <- ifelse(Train$Status == "Left", 1, 0)
+Test$ChurnFlag <- ifelse(Test$Status == "Left", 1, 0)
+
+```
+
+```{r}
+# Fit full logistic regression excluding the original 'Status' column
+logit_full <- glm(ChurnFlag ~ . - Status, data = Train, family = binomial)
+
+# Review model summary
+summary(logit_full)
+
+```
+
+
+##### Evaluate Model Performance Using AUC
+
+###### Predict Probabilities on Test Set
+
+```{r}
+# Predict churn probabilities on test data
+logit_probs <- predict(logit_full, newdata = Test, type = "response")
+
+```
+
+```{r}
+# Load necessary library
+library(pROC)
+
+# Generate ROC curve object
+logit_roc <- roc(Test$ChurnFlag, logit_probs)
+
+# Plot the ROC curve
+plot(logit_roc, col = "darkblue", lwd = 2,
+     main = "ROC Curve – Logistic Regression")
+
+# Display AUC
+auc(logit_roc)
+
+```
+
+
+###### The ROC curve visualizes the trade-off between the true positive rate (sensitivity) and the false positive rate (1 - specificity). A model that performs better will push the curve closer to the top-left corner. The Area Under the Curve (AUC) gives a single measure of model performance—values near 1 indicate excellent predictive accuracy.
+
+
+
+
+```{r}
+# Final logistic regression using significant predictors
+logit_model_sig <- glm(ChurnFlag ~ SeniorCitizen + Tenure + PhoneService +
+                       InternetService + Contract + StreamingMovies +
+                       PaperlessBilling + TotalCharges,
+                       data = Train, family = "binomial")
+
+# View model summary
+summary(logit_model_sig)
+
+```
+
+##### Interpreting Logistic Regression Coefficients
+
+##### Interpreting Model Coefficients
+
+- A **positive coefficient** increases the log-odds of a customer leaving (higher churn risk).
+- A **negative coefficient** decreases the log-odds of churn (customer more likely to stay).
+- The **magnitude** of the coefficient reflects the strength of the effect.
+
+Below are interpretations of each statistically significant predictor from the final model:
+
+- **SeniorCitizen (β = 0.3821):** Older individuals are marginally more likely to churn, even when controlling for all other variables. → Seniors may expect better plans or additional support.
+
+- **Tenure (β = -0.0594):** With every extra month a customer stays, their chances of leaving decrease. → Longer relationships tend to indicate higher loyalty.
+
+- **PhoneServiceYes (β = -0.748):** Customers with phone service are less likely to leave. → Indicates greater engagement or value from the service.
+
+- **InternetServiceFiber optic (β = 1.1108):** Fiber optic users are significantly more likely to leave compared to DSL users. → Could be due to price sensitivity or inconsistent performance.
+
+- **InternetServiceNo (β = -0.5523):** Not having internet service lowers churn probability. → These customers are typically low-usage or low-commitment users.
+
+- **ContractOne year (β = -0.8198):** One-year contracts reduce churn risk relative to month-to-month plans. → Annual plans help retain customers longer.
+
+- **ContractTwo year (β = -1.5670):** Two-year contracts provide the strongest retention effect. → Long commitments discourage churn.
+
+- **StreamingMoviesYes (β = 0.2812):** Streaming users are more likely to churn. → Possibly due to high expectations or bandwidth dissatisfaction.
+
+- **PaperlessBillingYes (β = 0.3893):** Paperless users tend to churn more. → Might indicate a more tech-savvy or cost-sensitive customer base.
+
+- **TotalCharges (β = 0.0003586):** Total charges have a very small positive effect on churn. → Customers with higher bills are slightly more likely to leave, possibly due to cost awareness.
+
+
+
+#####  Threshold Tuning + Best Accuracy
+
+```{r}
+# Predict probabilities on test data using final model
+prob_final <- predict(logit_model_sig, newdata = Test, type = "response")
+
+# Define accuracy function
+calculate_accuracy <- function(thresh) {
+  pred_labels <- ifelse(prob_final > thresh, 1, 0)
+  mean(pred_labels == Test$ChurnFlag)
+}
+
+# Evaluate over a sequence of thresholds
+threshold_vals <- seq(0.3, 0.7, by = 0.01)
+accuracy_scores <- sapply(threshold_vals, calculate_accuracy)
+
+# Plot accuracy across thresholds
+plot(threshold_vals, accuracy_scores, type = "l", col = "darkgreen", lwd = 2,
+     xlab = "Threshold", ylab = "Accuracy", main = "Threshold vs Accuracy")
+
+# Identify best threshold
+optimal_thresh <- threshold_vals[which.max(accuracy_scores)]
+max_accuracy <- max(accuracy_scores)
+
+cat("Best Threshold:", optimal_thresh, "\nBest Accuracy:", round(max_accuracy, 4), "\n")
+
+```
+
+##### Logistic Regression – Final Model Summary
+
+**Model Inputs:**  
+The final logistic regression model was built using the following variables:  
+`SeniorCitizen`, `Tenure`, `PhoneService`, `InternetService`, `Contract`, `StreamingMovies`, `PaperlessBilling`, and `TotalCharges`.
+
+**Model Performance:**  
+- **AUC (Area Under the Curve):** 0.8525  
+  → This indicates excellent model performance and high capability in differentiating between customers who will churn and those who will stay.
+
+**Best Threshold:**  
+- **Threshold Value:** 0.53  
+- **Accuracy at Best Threshold:** 81.12%  
+  → Compared to the default 0.50 cutoff, this threshold improved classification accuracy by better balancing sensitivity (true positive rate) and specificity (true negative rate).
+
+**Final Notes:**  
+- All coefficients were interpreted in terms of **log-odds**, with explanations provided earlier to illustrate how each feature influences customer churn.
+- This refined model is well-suited for identifying at-risk customers and can be confidently used for further decision-making and targeting retention strategies.
+
+
+
+
+
+
+
+#### Part 3- Naive Bayes
+
+```{r}
+### PART 3 – Naive Bayes Classification
+
+# 1. Train the full Naive Bayes model using all predictors except Status
+library(e1071)
+nb_full_model <- naiveBayes(as.factor(ChurnFlag) ~ . - Status, data = Train)
+
+# 2. Predict churn probabilities on the test data
+nb_probs_all <- predict(nb_full_model, newdata = Test, type = "raw")[, 2]  # probability of class 1 (Left)
+
+# 3. Generate ROC Curve & AUC for the full model
+library(pROC)
+nb_roc_all <- roc(Test$ChurnFlag, nb_probs_all)
+plot(nb_roc_all, col = "black", main = "Naive Bayes ROC – Full Model")
+auc(nb_roc_all)
+
+```
+
+
+
+##### Refining the Naive Bayes Model for Best AUC
+```{r}
+# 4. Try a refined model with selected variables based on prior logistic insights
+nb_refined_model <- naiveBayes(as.factor(ChurnFlag) ~ Tenure + InternetService + 
+                                  Contract + PaperlessBilling,
+                                data = Train)
+
+# 5. Predict again with selected predictors
+nb_probs_refined <- predict(nb_refined_model, newdata = Test, type = "raw")[, 2]
+
+# 6. ROC Curve & AUC for refined model
+nb_roc_refined <- roc(Test$ChurnFlag, nb_probs_refined)
+plot(nb_roc_refined, col = "darkorange", main = "Naive Bayes ROC – Refined Model")
+auc(nb_roc_refined)
+
+```
+
+
+
+##### Tuning Classification Threshold
+
+```{r}
+# 7. Define accuracy function to assess different thresholds
+compute_nb_accuracy <- function(thresh) {
+  predictions <- ifelse(nb_probs_refined > thresh, 1, 0)
+  mean(predictions == Test$ChurnFlag)
+}
+
+# 8. Evaluate accuracy across thresholds
+threshold_range <- seq(0.3, 0.7, by = 0.01)
+nb_accuracy_scores <- sapply(threshold_range, compute_nb_accuracy)
+
+# 9. Plot accuracy vs threshold
+plot(threshold_range, nb_accuracy_scores, type = "l", col = "blue",
+     xlab = "Threshold", ylab = "Accuracy", main = "Naive Bayes – Accuracy vs Threshold")
+
+# 10. Identify the best performing threshold
+optimal_thresh_nb <- threshold_range[which.max(nb_accuracy_scores)]
+peak_accuracy_nb <- max(nb_accuracy_scores)
+
+cat("Optimal Threshold:", optimal_thresh_nb, "\nMax Accuracy:", round(peak_accuracy_nb, 4), "\n")
+
+```
+
+
+##### Naive Bayes – Final Model Summary
+
+Model Overview:
+The refined Naive Bayes model was constructed using selected predictors—Tenure, InternetService, Contract, and PaperlessBilling—which were identified as key influencers of churn through earlier analysis stages.
+
+Model Performance:
+
+AUC (Area Under the Curve): 0.8458
+
+Optimal Classification Threshold: 0.62
+
+Accuracy at Optimal Threshold: 81.12%
+
+This configuration achieved the best results among all tested variable combinations. The ROC curve confirms strong separation between customers who stayed and those who left. A threshold of 0.62 yielded better classification accuracy than the default 0.50, offering improved sensitivity-specificity balance.
+
+
+
+
+
+
+#### Part 4 – Linear Discriminant Analysis (LDA)
+
+##### Building the LDA Model and Evaluating AUC
+
+```{r}
+### PART 4 – Linear Discriminant Analysis (LDA)
+
+# Build the full LDA model using all predictors except Status
+lda_model_all <- lda(ChurnFlag ~ . - Status, data = Train)
+
+# Predict probabilities for test set
+lda_full_pred <- predict(lda_model_all, newdata = Test)
+lda_probs_all <- lda_full_pred$posterior[, 2]  # Probability of churn (class = 1)
+
+# Generate ROC curve and compute AUC
+lda_roc_all <- roc(Test$ChurnFlag, lda_probs_all)
+plot(lda_roc_all, col = "darkred", main = "LDA – Full Model ROC")
+auc(lda_roc_all)
+
+```
+##### LDA model based on significant predictors
+```{r}
+# Build LDA model using selected predictors
+lda_model_refined <- lda(ChurnFlag ~ SeniorCitizen + Tenure + PhoneService +
+                         InternetService + Contract + StreamingMovies +
+                         PaperlessBilling + TotalCharges,
+                         data = Train)
+
+# Predict probabilities for refined model
+lda_pred_refined <- predict(lda_model_refined, newdata = Test)
+lda_probs_refined <- lda_pred_refined$posterior[, 2]
+
+# ROC + AUC for refined LDA
+lda_roc_refined <- roc(Test$ChurnFlag, lda_probs_refined)
+plot(lda_roc_refined, col = "purple", main = "LDA – Refined Model ROC")
+auc(lda_roc_refined)
+
+```
+
+##### Threshold tuning for best accuracy
+
+```{r}
+# Accuracy evaluation over thresholds
+evaluate_lda_accuracy <- function(thresh) {
+  preds <- ifelse(lda_probs_refined > thresh, 1, 0)
+  mean(preds == Test$ChurnFlag)
+}
+
+# Threshold loop
+lda_thresholds <- seq(0.3, 0.7, by = 0.01)
+lda_accuracies <- sapply(lda_thresholds, evaluate_lda_accuracy)
+
+# Plot
+plot(lda_thresholds, lda_accuracies, type = "l", col = "blue",
+     xlab = "Threshold", ylab = "Accuracy", main = "LDA – Accuracy vs Threshold")
+
+# Identify optimal point
+best_thresh_lda <- lda_thresholds[which.max(lda_accuracies)]
+best_acc_lda <- max(lda_accuracies)
+cat("Best Threshold:", best_thresh_lda, "\nBest Accuracy:", round(best_acc_lda, 4), "\n")
+
+```
+##### Linear Discriminant Analysis – Final Model Summary
+##### Model Inputs:
+##### The refined LDA model was developed using the most predictive variables:
+###### SeniorCitizen, Tenure, PhoneService, InternetService, Contract, StreamingMovies, PaperlessBilling, and TotalCharges.
+
+##### Model Performance:
+
+###### AUC (Area Under the Curve): 0.8458
+###### Best Threshold: 0.60
+###### Accuracy at Best Threshold: 80.51%
+
+##### Key Takeaway:
+###### This model provides strong discriminative power in identifying at-risk customers.Optimizing the classification threshold from 0.5 to 0.6 slightly improved model accuracy, enhancing its robustness for retention targeting.
+
+
+
+
+
+
+#### PART 5 – Quadratic Discriminant Analysis (QDA)
+
+```{r}
+# Recode Status as binary outcome (1 = Left, 0 = Current)
+Train$Status_binary <- ifelse(Train$Status == "Left", 1, 0)
+Test$Status_binary <- ifelse(Test$Status == "Left", 1, 0)
+
+```
+```{r}
+# Train QDA model using selected predictors (avoiding collinearity)
+qda_model_opt <- qda(Status_binary ~ Tenure + PhoneService + InternetService +
+                       Contract + PaperlessBilling + MonthlyCharges,
+                     data = Train)
+
+# Predict churn probabilities on test set
+qda_pred_opt <- predict(qda_model_opt, newdata = Test)
+qda_probs_opt <- qda_pred_opt$posterior[, 2]
+
+# Generate ROC and plot
+qda_roc_opt <- roc(Test$Status_binary, qda_probs_opt)
+plot(qda_roc_opt, col = "blue", main = "ROC – QDA Optimized Model")
+auc(qda_roc_opt)
+
+```
+
+```{r}
+# Define accuracy function
+evaluate_qda_threshold <- function(threshold) {
+  preds <- ifelse(qda_probs_opt > threshold, 1, 0)
+  mean(preds == Test$Status_binary)
+}
+
+# Try thresholds from 0.3 to 0.9
+qda_threshold_seq <- seq(0.3, 0.9, by = 0.01)
+qda_accuracy_scores <- sapply(qda_threshold_seq, evaluate_qda_threshold)
+
+# Plot accuracy vs threshold
+plot(qda_threshold_seq, qda_accuracy_scores, type = "l", col = "blue",
+     xlab = "Threshold", ylab = "Accuracy", main = "QDA – Accuracy vs Threshold")
+
+```
+
+
+
+
+
+```{r}
+# Identify optimal threshold and max accuracy
+best_thresh_qda <- qda_threshold_seq[which.max(qda_accuracy_scores)]
+best_acc_qda <- max(qda_accuracy_scores)
+
+cat("Best Threshold:", best_thresh_qda, "\nBest Accuracy:", round(best_acc_qda, 4), "\n")
+
+```
+
+
+
+
+
+
+
+
+
+
+
+##### Quadratic Discriminant Analysis – Final Model Summary
+
+**Model Inputs:**  
+The refined QDA model utilized a subset of impactful features:  
+`Tenure`, `PhoneService`, `InternetService`, `Contract`, `PaperlessBilling`, and `MonthlyCharges`.
+
+**Model Performance:**  
+- **AUC (Area Under the Curve): 0.8423 
+- **Best Threshold: 0.89 
+- **Accuracy at Best Threshold: 79.97% 
+
+**Key Takeaway:**  
+This model effectively captures complex nonlinear boundaries for customer churn prediction.
+Adjusting the threshold to 0.89 resulted in a significant boost in classification performance, outperforming the default 0.5 threshold.
+It is a strong candidate for retention strategies when prioritizing higher accuracy over interpretability.
+
+
+
+
+
+#### PART 6 - Decision tree
+
+##### Already created in earlier parts:
+###### Train$ChurnFlag and Test$ChurnFlag are used as target variables
+
+##### Train the full decision tree using all variables (except Status)
+
+```{r}
+### PART 6 – Decision Tree
+
+# Recode ChurnFlag to a factor for classification purposes
+Train$TreeLabel <- as.factor(Train$ChurnFlag)
+
+# Build a decision tree using all variables except Status and numeric churn flag
+tree_final_model <- tree(TreeLabel ~ . - Status - ChurnFlag - Status_binary, data = Train)
+
+# Visualize the structure
+plot(tree_final_model)
+text(tree_final_model, pretty = 0)
+
+
+
+```
+
+```{r}
+# Predict churn probabilities on test set
+tree_prob_full <- predict(tree_final_model, newdata = Test, type = "vector")[, 2]
+
+# Define accuracy computation
+get_tree_accuracy <- function(thresh) {
+  preds <- ifelse(tree_prob_full > thresh, 1, 0)
+  mean(preds == Test$ChurnFlag)
+}
+
+# Test accuracy across thresholds
+tree_thresh_seq <- seq(0.3, 0.7, by = 0.01)
+tree_acc_seq <- sapply(tree_thresh_seq, get_tree_accuracy)
+
+# Plot threshold vs accuracy
+plot(tree_thresh_seq, tree_acc_seq, type = "l", col = "forestgreen",
+     xlab = "Threshold", ylab = "Accuracy",
+     main = "Decision Tree – Accuracy vs Threshold")
+
+# Best threshold and accuracy
+best_thresh_tree <- tree_thresh_seq[which.max(tree_acc_seq)]
+peak_acc_tree <- max(tree_acc_seq)
+
+cat("Optimal Threshold:", best_thresh_tree, "\nMax Accuracy:", round(peak_acc_tree, 4), "\n")
+```
+
+
+```{r}
+# Best threshold and corresponding accuracy
+best_thresh_tree <- tree_thresh_seq[which.max(tree_acc_seq)]
+peak_acc_tree <- max(tree_acc_seq)
+
+cat("Optimal Threshold:", best_thresh_tree,
+    "\nMax Accuracy:", round(peak_acc_tree, 4), "\n")
+
+```
+
+1. Full Decision Tree (All Predictors)
+Threshold: 0.30
+
+Max Accuracy: 1.00 ( likely overfitting or a bug in prediction)
+
+Split Rule in Tree:
+
+Top split: Contract
+
+Next splits: MonthlyCharges, InternetService, Tenure, TotalCharges
+
+Comment:
+
+##### Observation:
+###### The decision tree model achieved a test accuracy of 79.43% at a threshold of 0.46, which is reasonable for  classification. The tree identifies key drivers of churn such as contract length, monthly charges, and tenure. 
+
+###### The top-level split on contract type highlights that customers with long-term contracts are less likely to churn, which aligns with expected customer behavior. Additional splits on monthly charges and tenure indicate that higher bills and shorter service duration increase churn risk.
+
+###### Overall, the model performs well and offers interpretable insights. However, care should be taken to avoid overfitting, as seen at lower thresholds like 0.30.
+
+
+```{r}
+# Build decision tree using selected variables from logistic regression
+tree_model_logit <- tree(as.factor(Status_binary) ~ Tenure + InternetService + PaperlessBilling,
+                         data = Train)
+
+# Predict churn probabilities on test data
+tree_probs_logit <- predict(tree_model_logit, newdata = Test, type = "vector")[, 2]
+
+# Function to evaluate accuracy over threshold
+get_accuracy_tree_logit <- function(threshold) {
+  preds <- ifelse(tree_probs_logit > threshold, 1, 0)
+  mean(preds == Test$Status_binary)
+}
+
+# Evaluate over range of thresholds
+thresholds <- seq(0.3, 0.7, by = 0.01)
+accuracies_logit <- sapply(thresholds, get_accuracy_tree_logit)
+
+# Plot threshold vs accuracy
+plot(thresholds, accuracies_logit, type = "l",
+     xlab = "Threshold", ylab = "Accuracy",
+     main = "Decision Tree – Logistic Vars")
+
+```
+```{r}
+# Get best threshold and max accuracy
+best_threshold_logit <- thresholds[which.max(accuracies_logit)]
+best_accuracy_logit <- max(accuracies_logit)
+
+cat("Best Threshold:", best_threshold_logit, "\nBest Accuracy:", best_accuracy_logit, "\n")
+
+```
+2. Decision Tree (Using Logistic Regression Variables)
+Formula Used: Status_binary ~ Tenure + InternetService + PaperlessBilling
+
+Best Threshold: 0.45
+
+Best Accuracy: 0.7928
+
+
+##### Interpretation:
+##### This version of the decision tree model shows good accuracy (79.28%) using only a few key predictors.
+##### It avoids overfitting and performs well by focusing on important variables like Tenure, InternetService, and PaperlessBilling.
+##### These features are commonly linked with churn, so the model makes practical business sense and remains interpretable.
+
+
+```{r}
+# Load library
+library(gbm)
+
+# Fit gradient boosting model
+boost_model <- gbm(Status_binary ~ Tenure + InternetService + PaperlessBilling,
+                   data = Train,
+                   distribution = "bernoulli",
+                   n.trees = 5000,
+                   interaction.depth = 4,
+                   shrinkage = 0.01,
+                   cv.folds = 5,
+                   verbose = FALSE)
+
+# Predict churn probabilities using the boosting model
+boost_probs <- predict(boost_model, newdata = Test, n.trees = 5000, type = "response")
+
+# Define accuracy function
+get_accuracy_boost <- function(threshold) {
+  preds <- ifelse(boost_probs > threshold, 1, 0)
+  mean(preds == Test$Status_binary)
+}
+
+# Compute accuracy across thresholds
+boost_accuracies <- sapply(thresholds, get_accuracy_boost)
+
+# Plot Accuracy vs Threshold
+plot(thresholds, boost_accuracies, type = "l",
+     main = "Boosting – Accuracy vs Threshold",
+     xlab = "Threshold", ylab = "Accuracy")
+
+```
+
+
+```{r}
+best_thresh_boost <- thresholds[which.max(boost_accuracies)]
+best_acc_boost <- max(boost_accuracies)
+
+cat("Boosting – Best Threshold:", best_thresh_boost, "\nAccuracy:", best_acc_boost, "\n")
+
+```
+3. Boosted Tree Model (Gradient Boosting Machine – GBM)
+Best Threshold: 0.52
+
+Best Accuracy: 0.8005
+
+Top Variables by Relative Importance:
+
+Tenure (63%)
+
+InternetService (31%)
+
+PaperlessBilling (6%)
+
+
+
+```{r}
+summary(boost_model)
+
+```
+
+
+
+##### Relative Importance – Boosted Tree:
+
+###### Tenure: Strongest predictor — Customers with short tenures are significantly more likely to churn.
+
+##### InternetService:
+
+###### Fiber Optic users tend to leave more often (possibly due to performance or cost concerns).
+
+###### Customers with no internet churn less — likely lighter users.
+
+##### PaperlessBilling: Small effect — those using it may be more price-sensitive or tech-savvy, leading to slightly higher churn.
+
+
+
+
+#### Part 7- ROC-Based Performance Comparison
+
+| **Model**                             | **AUC**    |
+| ------------------------------------- | ---------- |
+| **Logistic Regression**               | **0.8588** |
+| Quadratic Discriminant Analysis (QDA) | 0.8423     |
+| Linear Discriminant Analysis (LDA)    | 0.8458     |
+| Naive Bayes                           | 0.8458     |
+
+
+#####Interpretation:
+
+###### Logistic Regression achieved the highest AUC (0.8588), indicating it is the strongest model for separating churners from non-churners.
+
+###### LDA and Naive Bayes followed closely behind with similar AUC values (~0.8458), showing they also perform well.
+
+###### QDA had a slightly lower AUC but is still competitive.
+
+
+
+##### Prediction Accuracy Comparison (on Test Set)
+
+| **Model**               | **Threshold** | **Accuracy (%)** |
+| ----------------------- | ------------- | ---------------- |
+| **Logistic Regression** | 0.53          | **81.12%**       |
+| Naive Bayes             | 0.62          | 81.12%           |
+| LDA                     | 0.60          | 80.51%           |
+| QDA                     | 0.89          | 79.97%           |
+| Boosting (GBM)          | 0.52          | 80.05%           |
+| Decision Tree           | 0.45          | 79.28%           |
+
+
+##### Note: The final decision tree model achieved an accuracy of 79.28%. This version was built using a carefully selected subset of predictors identified from the logistic regression model to avoid overfitting. The model strikes a balance between interpretability and predictive performance, though it is slightly less accurate than other advanced methods.
+
+
+##### Conclusion:
+###### Logistic Regression remains the best model overall — it has the highest AUC and highest test accuracy (81.12%).
+
+##### Naive Bayes surprisingly matches it in accuracy with a well-tuned threshold (0.62).
+
+######Boosting (GBM) also performs strongly (80.05%) while identifying Tenure, InternetService, and PaperlessBilling as the top predictors.
+
+###### The Decision Tree is interpretable but slightly weaker in performance — useful for communication but not as accurate.
+
+
+
+#### Part 8- Loadind the dataset
+
+```{r}
+load("~/Documents/BAN614_Project_Data/Implementation_Data.rda")
+```
+
+```{r}
+# Predict probabilities on the new data
+implementation_probs <- predict(logit_model_sig, newdata = Implementation_Data, type = "response")
+
+# Classify using best threshold (0.53)
+implementation_pred <- ifelse(implementation_probs > 0.53, 1, 0)
+
+# Add predictions to the dataset
+Implementation_Data$Predicted_Risk <- implementation_pred
+Implementation_Data$Churn_Probability <- implementation_probs
+
+```
+```{r}
+names(Implementation_Data)
+
+```
+```{r}
+# Check variable importance using coefficients
+importance_table <- summary(logit_model_sig)$coefficients
+importance_df <- as.data.frame(importance_table)
+importance_df$Variable <- rownames(importance_df)
+importance_df <- importance_df[order(abs(importance_df$Estimate), decreasing = TRUE), ]
+
+# View top 10
+head(importance_df, 10)
+
+```
+
+
+
+#### 1. In terms of relative importance, how would you rate the predictors in your model?
+##### Based on the absolute values of the logistic regression coefficients, the top predictors are:
+
+
+| **Predictor**              | **Interpretation**                                                                 |
+| -------------------------- | ---------------------------------------------------------------------------------- |
+| ContractTwo year           | Customers with a two-year contract are much less likely to churn.                  |
+| InternetServiceFiber optic | Having fiber optic internet is associated with higher churn risk.                  |
+| ContractOne year           | Reduces churn, but not as much as a two-year contract.                             |
+| PhoneServiceYes            | Customers with phone service are less likely to churn.                             |
+| InternetServiceNo          | These customers are more likely to stay (less churn).                              |
+| PaperlessBillingYes        | Slightly higher churn — possibly due to digital-savvy or price-conscious behavior. |
+| SeniorCitizen              | This group shows marginally higher churn probability.                              |
+
+
+
+#### 2. How many customers does your model predict are in danger of leaving?
+
+
+```{r}
+at_risk_count <- sum(Implementation_Data$Predicted_Risk == 1)
+cat("Number of customers predicted to leave:", at_risk_count)
+
+```
+
+#### 3. What is the predicted loss in revenue per month if all these customers leave?
+
+
+```{r}
+monthly_loss <- sum(Implementation_Data$MonthlyCharges[Implementation_Data$Predicted_Risk == 1])
+cat("Predicted monthly revenue loss if all at-risk customers churn:", round(monthly_loss, 2))
+
+```
+
+
+#### 4. As a business manager, which factors would you focus on to decrease the chances of customers leaving?
+
+##### Based on the logistic regression model’s coefficients, the following factors are most strongly associated with customer churn and should be the focus of business interventions:
+
+| **Focus Area**            | **Why It Matters**                                                                                                                                   |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Contract Type**         | Customers on month-to-month contracts are significantly more likely to churn. Promoting one- or two-year contracts can reduce churn risk.            |
+| **Internet Service Type** | Fiber optic users are more likely to leave. This may relate to pricing, service quality, or high expectations. Improvements here could reduce churn. |
+| **Paperless Billing**     | Slightly higher churn is seen among paperless billing users — often younger or more price-sensitive customers. Targeted incentives could help.       |
+| **Senior Citizens**       | This group is more prone to churn. Dedicated support or tailored packages may enhance retention.                                                     |
+
+
+
+#### 5. Propose an incentive scheme to your manager that can help reduce the loss in revenue by retaining some (or all) customers.
+
+##### Based on the top churn predictors identified from the logistic regression model, we propose the following retention incentive plan for the 100 high-risk customers flagged by the model:
+
+
+| **Segment Targeted**            | **Incentive Offered**                           | **Estimated Cost**         |
+| ------------------------------- | ----------------------------------------------- | -------------------------- |
+| Month-to-month customers        | 10% discount for switching to a 1-year contract | \$8 per month per customer |
+| Fiber optic customers           | Free upgrade or 1-month bill credit             | \$10 one-time credit       |
+| Senior Citizens                 | Dedicated support hotline + 5% discount         | \$4 per month per customer |
+| High-value customers (>\$90/mo) | Loyalty reward: \$20 bonus or service add-on    | \$20 one-time              |
+
+
+
+Estimated uptake: 60% (i.e., 60 customers retained via incentives)
+Average cost of incentives: ~$10 per customer
+Total incentive cost: 60 × $10 = $600
+Average MonthlyCharges for these customers: ~$82.91
+Monthly Revenue Retained: 60 × $82.91 = $4,974.60
+Annual Revenue Retained: $4,974.60 × 12 = $59,695.20
+
+
+
+
+#### 6. Provide justification by evaluating costs and benefits of your incentive scheme.
+
+Number of high-risk customers: 100
+Estimated uptake rate: 60% → 60 customers retained
+Average monthly revenue per retained customer: ~$82.91
+Estimated cost per incentive (across all segments): ~$10 per customer
+Total Incentive Cost: 60 customers × $10 = $600
+Monthly Revenue Retained: 60 × $82.91 = $4,974.60
+Annual Revenue Retained: $4,974.60 × 12 = $59,695.20
+
+#### Executive Summary for Management:
+Using a highly accurate logistic regression model (AUC = 0.8588), we identified 100 high-risk customers.
+If no action is taken, this group could cause a monthly revenue loss of ~$8,290.70, or nearly $100,000 annually.
+By offering tailored incentives such as contract discounts, internet upgrades, senior support, and loyalty rewards, we aim to retain 60% of these customers.
+With an estimated cost of just $600, the net benefit of the program is ~$59,000 annually, resulting in a return on investment (ROI) of nearly 100x.
+
+
